@@ -344,7 +344,7 @@ static void Track_Binary_Process(void)
 {
   for (uint8_t i = 0; i < 4U; ++i)
   {
-    Track_Binary[i] = (Tracks[i] > TRACK_THRESHOLD) ? 1U : 0U;
+    Track_Binary[i] = (Tracks[i] > TRACK_THRESHOLD) ? 0U : 1U;
   }
 }
 
@@ -448,15 +448,15 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     {
       track_lost_count = 0;  /* line found, reset lost counter */
 
-      /* Compute weighted sensor position (-3 to +3, 0 = centered) */
+      /* Compute weighted sensor position (-4 to +4, 0 = centered) */
       if (track_sum == 0U)
       {
         Track_position = Track_position_last;
       }
       else
       {
-        Track_position = (float)((-3 * Track_Binary[0]) + (-1 * Track_Binary[1])
-                               + ( 1 * Track_Binary[2]) + ( 3 * Track_Binary[3]));
+        Track_position = (float)((-4 * Track_Binary[0]) + (-1 * Track_Binary[1])
+                               + ( 1 * Track_Binary[2]) + ( 4 * Track_Binary[3]));
         Track_position /= (float)track_sum;
       }
 
@@ -473,8 +473,8 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     }
 
     Set_Speed(
-      Clamp_PWM((int32_t)((float)Speed_Target - Out)),
-      Clamp_PWM((int32_t)((float)Speed_Target + Out))
+      Clamp_PWM((int32_t)((float)Speed_Target + Out)),
+      Clamp_PWM((int32_t)((float)Speed_Target - Out))
     );
   }
   else if (htim->Instance == TIM9)
