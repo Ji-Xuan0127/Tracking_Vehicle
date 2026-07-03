@@ -1,4 +1,4 @@
-/* USER CODE BEGIN Header */
+﻿/* USER CODE BEGIN Header */
 /**
   ******************************************************************************
   * @file           : main.c
@@ -51,6 +51,22 @@
 /* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
 
+/* Encoder & wheel parameters */
+#define ENCODER_LINES          13U       /* 编码器线数 (PPR) */
+#define ENCODER_MULTIPLY       2U        /* TIM_ENCODERMODE_TI1 = 2倍频 */
+#define GEAR_RATIO             20U       /* 减速比 1:20 */
+#define WHEEL_DIAMETER_MM      48.0f     /* 轮子直径 (mm) */
+#define SAMPLE_PERIOD_S        0.01f     /* 采样周期 10ms = 100Hz */
+
+/* 每输出轴转的编码器计数 = 13 * 2 * 20 = 520 */
+#define ENC_CNT_PER_OUT_REV    ((ENCODER_LINES) * (ENCODER_MULTIPLY) * (GEAR_RATIO))
+
+/* 轮子周长 (m) */
+#define WHEEL_CIRCUMFERENCE_M  (3.14159265f * (WHEEL_DIAMETER_MM) / 1000.0f)
+
+/* 速度换算因子: cnt -> m/s  = 周长 / (每转计数 * 采样周期) */
+#define SPEED_FACTOR_MPS       (WHEEL_CIRCUMFERENCE_M / ((float)(ENC_CNT_PER_OUT_REV) * SAMPLE_PERIOD_S))
+
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
@@ -63,13 +79,14 @@ uint16_t values[4] = {0, 0, 0, 0};
 #define ADC_FULL_SCALE      4095.0f
 #define MOTOR_PWM_MAX       4199
 #define TRACK_THRESHOLD     2000U
+#define LOST_LINE_RECOVERY   0.6f   /* fraction of Speed_Target used when line is lost */
+#define LOST_LINE_DEBOUNCE   3U     /* consecutive samples before recovery engages */
 static uint16_t values_filtered[4] = {0, 0, 0, 0};
+static uint8_t track_lost_count = 0;
 static uint8_t pot_filter_ready = 0;
 
-int16_t Speed1_now = 0;
-int16_t Speed1_last = 0;
-int16_t Speed2_now = 0;
-int16_t Speed2_last = 0;
+float Speed1_now = 0.0f;
+float Speed2_now = 0.0f;
 int16_t Speed_Target = 0;
 
 uint8_t KeyNum = 0;
@@ -90,6 +107,7 @@ float Last_Out = 0.0f;
 char start[20] = "";
 char output[20] = "";
 char speed[20] = "";
+char speed_current[32] = "";
 char kp[20] = "";
 char ki[20] = "";
 char kd[20] = "";
@@ -212,7 +230,8 @@ int main(void)
     OLED_NewFrame();
 
     OLED_PrintASCIIString(0, 0, start, &afont8x6, OLED_COLOR_NORMAL);
-    OLED_PrintASCIIString(0, 16, speed, &afont8x6, OLED_COLOR_NORMAL);
+    OLED_PrintASCIIString(0, 8, speed, &afont8x6, OLED_COLOR_NORMAL);
+    OLED_PrintASCIIString(0, 16, speed_current, &afont8x6, OLED_COLOR_NORMAL);
     OLED_PrintASCIIString(0, 24, output, &afont8x6, OLED_COLOR_NORMAL);
     OLED_PrintASCIIString(0, 32, kp, &afont8x6, OLED_COLOR_NORMAL);
     OLED_PrintASCIIString(0, 40, ki, &afont8x6, OLED_COLOR_NORMAL);
@@ -336,8 +355,20 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     uint16_t speed_adc = ADC_Filter(values[0], &values_filtered[0]);
     Speed_Target = Clamp_PWM((int32_t)Map_ADC_To_Float(speed_adc, 0.0f, (float)MOTOR_PWM_MAX));
 
-    Speed1_now = Encoder_Get(&htim3);
-    Speed2_now = Encoder_Get(&htim4);
+    {
+      int16_t enc1_raw = Encoder_Get(&htim3);
+      int16_t enc2_raw = Encoder_Get(&htim4);
+      Speed1_now = (float)enc1_raw * SPEED_FACTOR_MPS;
+      Speed2_now = (float)enc2_raw * SPEED_FACTOR_MPS;
+    }
+
+    {
+      int32_t s1_c = (int32_t)(Speed1_now * 100.0f + (Speed1_now >= 0.0f ? 0.5f : -0.5f));
+      int32_t s2_c = (int32_t)(Speed2_now * 100.0f + (Speed2_now >= 0.0f ? 0.5f : -0.5f));
+      sprintf(speed_current, "Spd: %d.%02d %d.%02d m/s",
+              (int)(s1_c / 100), (int)((s1_c < 0 ? -s1_c : s1_c) % 100),
+              (int)(s2_c / 100), (int)((s2_c < 0 ? -s2_c : s2_c) % 100));
+    }
   }
   else if (htim->Instance == TIM7)
   {
@@ -380,6 +411,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     uint32_t track_sum = (uint32_t)Track_Binary[0] + Track_Binary[1] + Track_Binary[2] + Track_Binary[3];
     if ((Track_Binary[0] == 1U) && (Track_Binary[1] == 1U) && (Track_Binary[2] == 1U) && (Track_Binary[3] == 1U))
     {
+      track_lost_count = 0;
       Out = 0.0f;
       Track_position = 0.0f;
       Track_position_last = 0.0f;
@@ -389,10 +421,33 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     }
     else if ((Track_Binary[0] == 0U) && (Track_Binary[1] == 0U) && (Track_Binary[2] == 0U) && (Track_Binary[3] == 0U))
     {
-      Out = Last_Out;
+      /* Line lost — apply recovery only after debounce to avoid false triggers */
+      track_lost_count++;
+      if (track_lost_count >= LOST_LINE_DEBOUNCE)
+      {
+        track_lost_count = LOST_LINE_DEBOUNCE;  /* clamp */
+        if (Last_Out > 10.0f)
+        {
+          Out = Speed_Target * LOST_LINE_RECOVERY;   /* turn right hard */
+        }
+        else if (Last_Out < -10.0f)
+        {
+          Out = -Speed_Target * LOST_LINE_RECOVERY;  /* turn left hard */
+        }
+        else
+        {
+          Out = Last_Out;               /* no last direction, coast */
+        }
+      }
+      else
+      {
+        Out = Last_Out;                 /* brief gap, just coast */
+      }
     }
     else
     {
+      track_lost_count = 0;  /* line found, reset lost counter */
+
       /* Compute weighted sensor position (-3 to +3, 0 = centered) */
       if (track_sum == 0U)
       {
