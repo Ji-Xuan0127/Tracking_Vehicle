@@ -81,6 +81,9 @@ uint16_t values[4] = {0, 0, 0, 0};
 #define TRACK_THRESHOLD     2000U
 #define LOST_LINE_RECOVERY   0.6f   /* fraction of Speed_Target used when line is lost */
 #define LOST_LINE_DEBOUNCE   3U     /* consecutive samples before recovery engages */
+#define CURVE_SLOW_MIN_SCALE 0.55f  /* minimum speed scale in sharp turns */
+#define CURVE_POS_WEIGHT     1.00f
+#define CURVE_DER_WEIGHT     0.50f
 static uint16_t values_filtered[4] = {0, 0, 0, 0};
 static uint8_t track_lost_count = 0;
 static uint8_t pot_filter_ready = 0;
@@ -125,6 +128,7 @@ int16_t Encoder_Get(TIM_HandleTypeDef *htim);
 static uint16_t ADC_Filter(uint16_t raw, uint16_t *state);
 static float Map_ADC_To_Float(uint16_t raw, float min, float max);
 static int16_t Clamp_PWM(int32_t value);
+static int16_t Compute_Line_Speed(void);
 static void Track_Binary_Process(void);
 /* USER CODE END 0 */
 
@@ -340,6 +344,29 @@ static int16_t Clamp_PWM(int32_t value)
   return (int16_t)value;
 }
 
+static int16_t Compute_Line_Speed(void)
+{
+  float position_error = Track_position >= 0.0f ? Track_position : -Track_position;
+  float derivative_error = Track_derivative >= 0.0f ? Track_derivative : -Track_derivative;
+  float curve_score = (position_error * CURVE_POS_WEIGHT) + (derivative_error * CURVE_DER_WEIGHT);
+  float speed_scale = 1.0f;
+
+  if (curve_score > 2.5f)
+  {
+    speed_scale = CURVE_SLOW_MIN_SCALE;
+  }
+  else if (curve_score > 1.5f)
+  {
+    speed_scale = 0.70f;
+  }
+  else if (curve_score > 0.8f)
+  {
+    speed_scale = 0.85f;
+  }
+
+  return Clamp_PWM((int32_t)((float)Speed_Target * speed_scale));
+}
+
 static void Track_Binary_Process(void)
 {
   for (uint8_t i = 0; i < 4U; ++i)
@@ -472,10 +499,14 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
       Last_Out = Out;
     }
 
-    Set_Speed(
-      Clamp_PWM((int32_t)((float)Speed_Target + Out)),
-      Clamp_PWM((int32_t)((float)Speed_Target - Out))
-    );
+    {
+      int16_t line_speed = Compute_Line_Speed();
+
+      Set_Speed(
+        Clamp_PWM((int32_t)((float)line_speed + Out)),
+        Clamp_PWM((int32_t)((float)line_speed - Out))
+      );
+    }
   }
   else if (htim->Instance == TIM9)
   {
