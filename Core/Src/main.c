@@ -81,6 +81,7 @@ uint16_t values[4] = {0, 0, 0, 0};
 #define TRACK_THRESHOLD     2000U
 #define LOST_LINE_RECOVERY   0.6f   /* fraction of Speed_Target used when line is lost */
 #define LOST_LINE_DEBOUNCE   3U     /* consecutive samples before recovery engages */
+#define RIGHT_TURN_BOOST      1.20f  /* >1.0 compensates for weaker right turns */
 static uint16_t values_filtered[4] = {0, 0, 0, 0};
 static uint8_t track_lost_count = 0;
 static uint8_t pot_filter_ready = 0;
@@ -469,6 +470,12 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
       if (Track_integral < -100.0f) Track_integral = -100.0f;
 
       Out = (Kp * Track_position) + (Ki * Track_integral) + (Kd * Track_derivative);
+
+      /* Right-turn boost: compensate for hardware asymmetry */
+      if (Out > 0.0f) {
+        Out *= RIGHT_TURN_BOOST;
+      }
+
       Last_Out = Out;
     }
 
