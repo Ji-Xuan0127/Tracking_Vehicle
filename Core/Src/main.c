@@ -77,11 +77,10 @@ uint8_t Track_Binary[4] = {0, 0, 0, 0};
 uint16_t values[4] = {0, 0, 0, 0};
 
 #define ADC_FULL_SCALE      4095.0f
-#define MOTOR_PWM_MAX       4199
 #define TRACK_THRESHOLD     2000U
 #define LOST_LINE_RECOVERY   0.6f   /* fraction of Speed_Target used when line is lost */
 #define LOST_LINE_DEBOUNCE   3U     /* consecutive samples before recovery engages */
-#define RIGHT_TURN_BOOST      1.20f  /* >1.0 compensates for weaker right turns */
+#define RIGHT_TURN_BOOST      1.50f  /* >1.0 compensates for weaker right turns */
 static uint16_t values_filtered[4] = {0, 0, 0, 0};
 static uint8_t track_lost_count = 0;
 static uint8_t pot_filter_ready = 0;
@@ -479,9 +478,9 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
       Last_Out = Out;
     }
 
-    Set_Speed(
-      Clamp_PWM((int32_t)((float)Speed_Target + Out)),
-      Clamp_PWM((int32_t)((float)Speed_Target - Out))
+    Set_Speed_Bidir(
+      (int32_t)((float)Speed_Target + Out),
+      (int32_t)((float)Speed_Target - Out)
     );
   }
   else if (htim->Instance == TIM9)

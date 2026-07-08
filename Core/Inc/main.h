@@ -105,7 +105,7 @@ void Error_Handler(void);
 #define PWM1_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
-
+#define MOTOR_PWM_MAX       4199
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus
